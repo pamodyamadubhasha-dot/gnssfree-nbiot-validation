@@ -55,7 +55,7 @@ gnssfree-nbiot-validation/
   stationary ground point at the beam centre P0. A device locked to the downlink keeps the residual
   `eps = 2 * (D(device) - D(P0))`, with `D = f/c (v_sat - v_ground) . u` (Earth rotation in `v_ground`).
 * Link contour: `12 (theta/beam)^2 + 20 log10(R / R_ref) <= M`, Gaussian main lobe plus range loss, with
-  **R_ref = 550 km fixed** (fixed EIRP; M is the link margin of the nadir design point; M is the link margin of the nadir design point). A pointing error
+  **R_ref = 550 km fixed** (fixed nadir link margin; M is the link margin of the nadir design point). A pointing error
   or a commanded steering angle moves the beam but does not raise the transmitted power, so a steered beam
   starts 0.59 dB (20 deg) or 2.59 dB (40 deg) down at its boresight. `v2_delay_spread.csv` also lists the
   spread for a link budget closed separately at every steering angle (`spread_us_beam_ref`), for comparison.
