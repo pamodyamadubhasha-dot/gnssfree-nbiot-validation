@@ -1,0 +1,14 @@
+id,claim,stated,computed,tolerance,kind,unit,status,note
+V3.1,"known-position tolerance, 357 Hz with 200 Hz oscillator error (worst geometry)",0.8,0.8448312093040338,,min,km,PASS,
+V3.2,"sanity: exact vs closed form on the sphere, max |difference|",2.0,0.000676887231110257,,max,%,PASS,
+V3.3,"attitude-derived reference, W = 200 Hz",0.11,0.11316943788428555,0.005,approx,deg,PASS,
+V3.4,"attitude-derived reference, W = 357 Hz",0.2,0.2020885695839673,0.005,approx,deg,PASS,
+V3.5,"coast bound RMS, 1 deg Sun + 1 deg/h bias",1.16,1.1577036657874837,0.005,approx,deg,PASS,
+V3.6,"coast bound 3-sigma, same case",3.47,3.4731109973624514,0.005,approx,deg,PASS,
+V3.7,"sanity: Monte Carlo vs closed form, largest |z|",3.0,0.9502520479001575,,max,,PASS,
+V3.8,"sanity: MC 99.73 % quantile vs 3 x RMS, largest relative difference",0.03,0.013028580115544974,,max,,PASS,
+V3.9,"largest gyro bias, 20 deg beam at 3 dB, 1 deg Sun sensor",1.68,1.6758953905982847,0.02,approx,deg/h,PASS,
+V3.10,10 deg beam at 3 dB: allocation below the 1 deg Sun-sensor error,True,True,,true,,PASS,allocation 0.710 deg
+V3.11a,"RMS reading: expected loss with Gaussian pitch error (20 deg beam, 3 dB)",1.0,1.0087116391513251,0.2,approx,%,PASS,"loss at 1 sigma 1.00 %, at 3 sigma 9.37 %"
+V3.11b,"RMS reading: expected loss with Gaussian pitch error (20 deg beam, 10 dB)",1.0,1.003580481804618,0.2,approx,%,PASS,"loss at 1 sigma 1.00 %, at 3 sigma 9.26 %"
+V3.12,"10 dB, format 1: binding RMS requirement below the 1 deg Sun-sensor error",True,True,,true,,PASS,requirement 0.873 deg RMS (timing limit / 3)

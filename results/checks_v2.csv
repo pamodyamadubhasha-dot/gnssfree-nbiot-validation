@@ -1,0 +1,20 @@
+id,claim,stated,computed,tolerance,kind,unit,status,note
+V2.1a,20 deg steering: smallest spread exceeds the format 0 CP (66.67 us),66.67,242.41314484427588,,min,us,PASS,
+V2.1b,"20 deg steering, beams >= 20 deg: smallest spread exceeds the format 1 CP (266.67 us)",266.67,465.16613913468154,,min,us,PASS,
+V2.1c,"20 deg steering, 10 deg beam at 3 dB: spread within the format 1 CP (266.67 us)",266.67,242.41314484427588,,max,us,PASS,
+V2.2,40 deg steering: smallest spread exceeds the format 1 CP (266.67 us),266.67,312.7913813703118,,min,us,PASS,
+V2.3,"20 deg nadir beam, 3 dB: spread within the format 0 CP (66.67 us)",66.67,58.743363600626616,,max,us,PASS,
+V2.4,"sanity: grid vs optimisation spread, max difference",1.0,0.6569563895383794,,max,us,PASS,
+V2.5,"timing allocation (hard), format 0, 3 dB, 20 deg beam",0.66,0.65948486328125,0.005,approx,deg,PASS,
+V2.6,"timing allocation (hard), format 1, 10 dB, 20 deg beam",2.62,2.61810302734375,0.005,approx,deg,PASS,
+V2.7,"sanity: 16 vs 4 error directions, largest tightening",0.02,0.0,,max,deg,PASS,
+V2.8,"walk-off allocation (RMS), 20 deg beam, 3 dB",1.4,1.398468017578125,0.010817502130549835,approx,deg,PASS,
+V2.9,"walk-off allocation (RMS), 20 deg beam, 10 dB",2.48,2.476470947265625,0.020617905436621186,approx,deg,PASS,
+V2.10,"walk-off allocation, 10 deg beam, 3 dB",0.71,0.709686279296875,0.019540152860400232,approx,deg,PASS,
+V2.11,rotating WGS-84 change of the 20 deg beam allocations (largest |change|),1.0,0.7899618112384044,,max,%,PASS,
+V2.12,sanity: allocation at W = 200 Hz minus W = 357 Hz (abs),0.025817502130549834,0.00323486328125,,max,deg,PASS,
+V2.13a,"sanity: roll-error loss at the pitch allocation, largest (pitch loses 1 %)",0.5,0.0042868009813124,,max,%,PASS,
+V2.13b,"sanity: roll-error loss at the pitch allocation, smallest (negative = oblique-area gain)",-0.5,-0.2763796025009313,,min,%,PASS,
+V2.14a,"10 dB, format 1: timing limit / 3 is below the walk-off RMS (timing binds)",True,True,,true,,PASS,timing 2.618 deg hard = 0.873 deg RMS vs walk-off 2.476 deg RMS
+V2.14b,"3 dB, format 1: walk-off RMS is below timing limit / 3 (walk-off binds)",True,True,,true,,PASS,walk-off 1.398 deg RMS vs timing 3.794 deg RMS
+V2.15,"sanity: Eq. (6) vs Monte Carlo allocation, largest relative gap beyond 3 SE",0.05,0.04251662457710814,,max,,PASS,raw largest gap 4.88 %

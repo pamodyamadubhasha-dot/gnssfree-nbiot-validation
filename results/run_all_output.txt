@@ -1,0 +1,246 @@
+
+============================== v1_doppler_strip.py ==============================
+(a) Closed form, sphere, nadir, 550 km, 2 GHz, kappa = 2
+    v_sat = 7589.0 m/s, ground speed = 6985.9 m/s, k = 883.6 Hz/deg one-way, kappa*k = 1767.3 Hz/deg
+    W_Hz  width_km  window_s  ramp_Hz_s
+200.0000    2.1727    0.3110  1286.1283
+357.1429    3.8798    0.5554  1286.1283
+
+(b) Time-stepped pass: device fixed on the ground, beam centre at geodetic nadir
+                            case   W_Hz  window_s  ramp_Hz_s  max_nonlinearity_Hz  strip_width_km  crossing_speed_km_s  window_from_geometry_s  window_vs_sphere_pct
+             sphere, no rotation 200.00    0.3110 -1286.1283               0.0004          2.1727               6.9859                  0.3110                0.0000
+             sphere, no rotation 357.14    0.5554 -1286.1283               0.0024          3.8798               6.9859                  0.5554                0.0000
+WGS-84 not rotating i=53.0 lat=0 200.00    0.3114 -1284.4794               0.0004          2.1738               6.9806                  0.3114                0.1284
+WGS-84 not rotating i=53.0 lat=0 357.14    0.5561 -1284.4794               0.0024          3.8818               6.9806                  0.5561                0.1284
+    WGS-84 rotating i=53.0 lat=0 200.00    0.3369 -1187.1700               0.0005          2.2611               6.7108                  0.3369                8.3357
+    WGS-84 rotating i=53.0 lat=0 357.14    0.6017 -1187.1700               0.0026          4.0377               6.7108                  0.6017                8.3357
+   WGS-84 rotating i=53.0 lat=45 200.00    0.3370 -1186.8826               0.0017          2.2619               6.7114                  0.3370                8.3619
+   WGS-84 rotating i=53.0 lat=45 357.14    0.6018 -1186.8826               0.0065          4.0391               6.7114                  0.6018                8.3619
+    WGS-84 rotating i=97.5 lat=0 200.00    0.3048 -1312.2840               0.0004          2.1505               7.0551                  0.3048               -1.9931
+    WGS-84 rotating i=97.5 lat=0 357.14    0.5443 -1312.2840               0.0024          3.8402               7.0551                  0.5443               -1.9932
+   WGS-84 rotating i=97.5 lat=60 200.00    0.3049 -1311.7334               0.0021          2.1516               7.0557                  0.3049               -1.9520
+   WGS-84 rotating i=97.5 lat=60 357.14    0.5445 -1311.7334               0.0078          3.8421               7.0557                  0.5445               -1.9520
+
+(c) Beam share, sphere, half-power footprint: band Monte Carlo (2,000,000 samples) vs Eq. (5)
+  W_Hz  beam_deg  share_mc_pct  se_pct  share_eq5_pct  eq5_over_mc
+200.00        10        2.8789  0.0012         2.8745       0.9985
+200.00        20        1.4319  0.0008         1.4263       0.9961
+200.00        30        0.9476  0.0006         0.9386       0.9905
+200.00        40        0.7031  0.0003         0.6910       0.9827
+357.14        10        5.1401  0.0016         5.1331       0.9986
+357.14        20        2.5571  0.0016         2.5469       0.9960
+357.14        30        1.6921  0.0010         1.6760       0.9905
+357.14        40        1.2559  0.0003         1.2339       0.9825
+    cross-check, 357 Hz, 20 deg beam: cone sampling 2.5706 +- 0.0079 %, band sampling 2.5571 +- 0.0016 %  (z = 1.68)
+
+(d) Rotating WGS-84 vs sphere: 20 deg beam, W = 357 Hz, band Monte Carlo, common random numbers (4,000,000)
+                            case  share_pct  se_pct  share_vs_sphere_pct  strip_tilt_deg  geodetic_height_km
+             sphere, no rotation      2.557   0.001                0.000           0.000               550.0
+WGS-84 not rotating i=53.0 lat=0      2.558   0.001                0.052           0.000               550.0
+    WGS-84 rotating i=53.0 lat=0      2.661   0.001                4.055           3.172               550.0
+   WGS-84 rotating i=53.0 lat=45      2.662   0.001                4.087           1.488               550.0
+    WGS-84 rotating i=97.5 lat=0      2.531   0.001               -1.017           3.746               550.0
+   WGS-84 rotating i=97.5 lat=60      2.532   0.001               -0.971           1.828               550.0
+
+------------------------------------------------------------------------------------------------------------
+id     status     stated     computed  claim
+------------------------------------------------------------------------------------------------------------
+V1.1   PASS          2.2        2.173  strip width, W = 200 Hz km
+V1.2   PASS          3.9         3.88  strip width, W = 357 Hz km
+V1.3   PASS         0.31        0.311  access window per pass, W = 200 Hz (time-stepped) s
+V1.4   PASS         0.56       0.5554  access window per pass, W = 357 Hz (time-stepped) s
+V1.5   PASS         1286         1286  residual ramp rate (time-stepped, magnitude) Hz/s
+V1.6   PASS        0.001    6.773e-06  sanity: time-stepped pass vs closed form, max relative difference 
+V1.7   PASS          0.7       0.7031  beam share, 200 Hz, 40 deg beam %
+V1.8   PASS          5.1         5.14  beam share, 357 Hz, 10 deg beam %
+V1.9   PASS         0.03      0.01753  sanity: Eq. (5) vs Monte Carlo, max relative difference 
+V1.10  PASS          4.0        4.055  rotating WGS-84 share change, i = 53 deg (equator) %
+V1.11  PASS         -1.0       -1.017  rotating WGS-84 share change, i = 97.5 deg (equator) %
+V1.12  PASS          3.7        3.746  largest strip tilt from Earth rotation deg
+V1.13  PASS          0.5      0.05165  sanity: WGS-84 without rotation vs sphere, share change (abs) %
+V1.16  PASS          3.0        1.678  sanity: cone-sampling vs band-sampling Monte Carlo share, |z| 
+V1.14a PASS          8.3        8.362  rotating WGS-84: largest access-window lengthening (i = 53 deg) %
+V1.14b PASS         -2.0       -1.993  rotating WGS-84: largest access-window shortening (i = 97.5 deg) %
+V1.15a PASS         1187         1187  rotating WGS-84: slowest ramp Hz/s
+V1.15b PASS         1312         1312  rotating WGS-84: fastest ramp Hz/s
+V1.17  PASS        0.005    1.067e-08  sanity: time-stepped window vs width / ground crossing speed, max relative difference 
+------------------------------------------------------------------------------------------------------------
+v1 done in 14 s
+
+============================== v2_timing_walkoff.py ==============================
+(a) Nadir link-contour radius (deg off boresight), Gaussian lobe + range loss
+M_dB          3       10
+beam_deg                
+10         4.970   9.074
+20         9.767  17.827
+30        14.242  25.960
+40        18.289  33.233
+
+(b) Round-trip delay spread over the link contour (us), zero pointing error, cross-track steering
+ steer_deg  M_dB  beam_deg  spread_us  fits_fmt0  fits_fmt1  fits_fmt2  boresight_loss_dB  spread_us_beam_ref
+         0     3        10       15.1       True       True       True                0.0                15.1
+         0     3        20       58.7       True       True       True                0.0                58.7
+         0     3        30      126.9      False       True       True                0.0               126.9
+         0     3        40      213.6      False       True       True                0.0               213.6
+         0    10        10       50.6       True       True       True                0.0                50.6
+         0    10        20      202.4      False       True       True                0.0               202.4
+         0    10        30      454.4      False      False       True                0.0               454.4
+         0    10        40      801.9      False      False      False                0.0               801.9
+        20     3        10      242.4      False       True       True                0.6               270.9
+        20     3        20      465.2      False      False       True                0.6               521.8
+        20     3        30      652.7      False      False       True                0.6               736.1
+        20     3        40      796.3      False      False       True                0.6               905.5
+        20    10        10      488.4      False      False       True                0.6               504.4
+        20    10        20      989.7      False      False      False                0.6              1027.2
+        20    10        30     1537.0      False      False      False                0.6              1613.4
+        20    10        40     2170.8      False      False      False                0.6              2304.1
+        40     3        10      312.8      False      False       True                2.6               823.1
+        40     3        20      627.0      False      False       True                2.6              1544.6
+        40     3        30      914.7      False      False      False                2.6              2107.6
+        40     3        40     1148.3      False      False      False                2.6              2505.9
+        40    10        10     1319.7      False      False      False                2.6              1554.9
+        40    10        20     2605.4      False      False      False                2.6              3189.2
+        40    10        30     3775.0      False      False      False                2.6              4858.7
+        40    10        40     4728.7      False      False      False                2.6              6375.5
+    cyclic prefixes: format 0 66.67 us, format 1 266.67 us, format 2 800.00 us
+    brute-force grid cross-check:
+    steer 0, 20 deg beam, 3 dB: optimisation 58.74 us, grid 58.74 us
+    steer 0, 20 deg beam, 10 dB: optimisation 202.42 us, grid 202.41 us
+    steer 20, 10 deg beam, 3 dB: optimisation 242.41 us, grid 242.19 us
+    steer 40, 10 deg beam, 3 dB: optimisation 312.79 us, grid 312.13 us
+
+(c) Timing allocations, 20 deg nadir beam (deg of pointing error; nan = infeasible, inf = above 20)
+ format  M_dB  alloc_4dir_deg  alloc_16dir_deg  rms_equiv_3sigma_deg  rms_equiv_2axis_9973_deg
+      0     3           0.659            0.659                 0.220                     0.192
+      1     3          11.383           11.383                 3.794                     3.310
+      1    10           2.618            2.618                 0.873                     0.761
+      2    10          16.579           16.579                 5.526                     4.820
+
+(d) Walk-off allocation: pitch error at which 1 % of served devices lose their pass (4,000,000 samples)
+                         case  beam_deg  M_dB   W_Hz  alloc_deg  se_deg  eq6_deg  roll_loss_at_alloc_pct  vs_sphere_pct
+                       sphere        10     3 357.14     0.7097  0.0048   0.7029                  0.0043            NaN
+                       sphere        10    10 357.14     1.2747  0.0067   1.2907                 -0.1174            NaN
+                       sphere        20     3 357.14     1.3985  0.0019   1.3911                 -0.0383         0.0000
+                       sphere        20    10 357.14     2.4765  0.0052   2.5974                 -0.2764         0.0000
+                       sphere        20     3 200.00     1.4017  0.0111   1.3911                 -0.0265         0.2313
+ WGS-84 rotating i=53.0 lat=0        20     3 357.14     1.3958  0.0059      NaN                     NaN        -0.1877
+ WGS-84 rotating i=53.0 lat=0        20    10 357.14     2.4852  0.0101      NaN                     NaN         0.3524
+WGS-84 rotating i=53.0 lat=45        20     3 357.14     1.4095  0.0049      NaN                     NaN         0.7900
+WGS-84 rotating i=53.0 lat=45        20    10 357.14     2.4800  0.0110      NaN                     NaN         0.1429
+ WGS-84 rotating i=97.5 lat=0        20     3 357.14     1.3934  0.0052      NaN                     NaN        -0.3622
+ WGS-84 rotating i=97.5 lat=0        20    10 357.14     2.4846  0.0095      NaN                     NaN         0.3278
+WGS-84 rotating i=97.5 lat=60        20     3 357.14     1.3929  0.0114      NaN                     NaN        -0.3972
+WGS-84 rotating i=97.5 lat=60        20    10 357.14     2.4629  0.0128      NaN                     NaN        -0.5496
+
+(e) Binding constraint, 20 deg nadir beam: walk-off RMS vs hard timing limit read at 3 sigma
+ format  M_dB  walkoff_rms_deg  timing_hard_deg  timing_rms_3sigma_deg  timing_rms_2axis_deg  binding  rms_requirement_deg
+      0     3            1.398            0.659                  0.220                 0.192   timing                0.220
+      1     3            1.398           11.383                  3.794                 3.310 walk-off                1.398
+      1    10            2.476            2.618                  0.873                 0.761   timing                0.873
+
+------------------------------------------------------------------------------------------------------------
+id     status     stated     computed  claim
+------------------------------------------------------------------------------------------------------------
+V2.1a  PASS        66.67        242.4  20 deg steering: smallest spread exceeds the format 0 CP (66.67 us) us
+V2.1b  PASS       266.67        465.2  20 deg steering, beams >= 20 deg: smallest spread exceeds the format 1 CP (266.67 us) us
+V2.1c  PASS       266.67        242.4  20 deg steering, 10 deg beam at 3 dB: spread within the format 1 CP (266.67 us) us
+V2.2   PASS       266.67        312.8  40 deg steering: smallest spread exceeds the format 1 CP (266.67 us) us
+V2.3   PASS        66.67        58.74  20 deg nadir beam, 3 dB: spread within the format 0 CP (66.67 us) us
+V2.4   PASS          1.0        0.657  sanity: grid vs optimisation spread, max difference us
+V2.5   PASS         0.66       0.6595  timing allocation (hard), format 0, 3 dB, 20 deg beam deg
+V2.6   PASS         2.62        2.618  timing allocation (hard), format 1, 10 dB, 20 deg beam deg
+V2.7   PASS         0.02            0  sanity: 16 vs 4 error directions, largest tightening deg
+V2.8   PASS          1.4        1.398  walk-off allocation (RMS), 20 deg beam, 3 dB deg
+V2.9   PASS         2.48        2.476  walk-off allocation (RMS), 20 deg beam, 10 dB deg
+V2.10  PASS         0.71       0.7097  walk-off allocation, 10 deg beam, 3 dB deg
+V2.11  PASS          1.0         0.79  rotating WGS-84 change of the 20 deg beam allocations (largest |change|) %
+V2.12  PASS   0.025817502130549834     0.003235  sanity: allocation at W = 200 Hz minus W = 357 Hz (abs) deg
+V2.13a PASS          0.5     0.004287  sanity: roll-error loss at the pitch allocation, largest (pitch loses 1 %) %
+V2.13b PASS         -0.5      -0.2764  sanity: roll-error loss at the pitch allocation, smallest (negative = oblique-area gain) %
+V2.14a PASS         True         True  10 dB, format 1: timing limit / 3 is below the walk-off RMS (timing binds) 
+V2.14b PASS         True         True  3 dB, format 1: walk-off RMS is below timing limit / 3 (walk-off binds) 
+V2.15  PASS         0.05      0.04252  sanity: Eq. (6) vs Monte Carlo allocation, largest relative gap beyond 3 SE 
+------------------------------------------------------------------------------------------------------------
+v2 done in 164 s
+
+============================== v3_position_coast.py ==============================
+(a) Known-position tolerance: largest position error along the strip normal (km)
+                     geometry   W_Hz  nu_Hz  closed_form_km  exact_km  exact_vs_closed_pct
+                       sphere 200.00    0.0          1.0863    1.0864               0.0002
+                       sphere 200.00  100.0          0.5432    0.5432               0.0001
+                       sphere 357.14    0.0          1.9399    1.9399               0.0007
+                       sphere 357.14  100.0          1.3967    1.3967               0.0004
+                       sphere 357.14  200.0          0.8536    0.8536               0.0001
+ WGS-84 rotating i=53.0 lat=0 200.00    0.0          1.0863    1.1306               4.0701
+ WGS-84 rotating i=53.0 lat=0 200.00  100.0          0.5432    0.5653               4.0699
+ WGS-84 rotating i=53.0 lat=0 357.14    0.0          1.9399    2.0189               4.0706
+ WGS-84 rotating i=53.0 lat=0 357.14  100.0          1.3967    1.4536               4.0702
+ WGS-84 rotating i=53.0 lat=0 357.14  200.0          0.8536    0.8883               4.0700
+WGS-84 rotating i=53.0 lat=45 200.00    0.0          1.0863    1.1309               4.1044
+WGS-84 rotating i=53.0 lat=45 200.00  100.0          0.5432    0.5655               4.1043
+WGS-84 rotating i=53.0 lat=45 357.14    0.0          1.9399    2.0195               4.1048
+WGS-84 rotating i=53.0 lat=45 357.14  100.0          1.3967    1.4541               4.1045
+WGS-84 rotating i=53.0 lat=45 357.14  200.0          0.8536    0.8886               4.1043
+ WGS-84 rotating i=97.5 lat=0 200.00    0.0          1.0863    1.0752              -1.0224
+ WGS-84 rotating i=97.5 lat=0 200.00  100.0          0.5432    0.5376              -1.0226
+ WGS-84 rotating i=97.5 lat=0 357.14    0.0          1.9399    1.9201              -1.0220
+ WGS-84 rotating i=97.5 lat=0 357.14  100.0          1.3967    1.3825              -1.0223
+ WGS-84 rotating i=97.5 lat=0 357.14  200.0          0.8536    0.8448              -1.0225
+WGS-84 rotating i=97.5 lat=60 200.00    0.0          1.0863    1.0758              -0.9726
+WGS-84 rotating i=97.5 lat=60 200.00  100.0          0.5432    0.5379              -0.9727
+WGS-84 rotating i=97.5 lat=60 357.14    0.0          1.9399    1.9210              -0.9724
+WGS-84 rotating i=97.5 lat=60 357.14  100.0          1.3967    1.3831              -0.9726
+WGS-84 rotating i=97.5 lat=60 357.14  200.0          0.8536    0.8453              -0.9726
+
+(b) Attitude-derived reference: pitch error that pushes the beam centre to |eps| = W (deg)
+                     geometry   W_Hz  closed_form_deg  exact_deg
+                       sphere 200.00           0.1132     0.1132
+                       sphere 357.14           0.2021     0.2021
+ WGS-84 rotating i=53.0 lat=0 200.00           0.1132     0.1180
+ WGS-84 rotating i=53.0 lat=0 357.14           0.2021     0.2106
+WGS-84 rotating i=53.0 lat=45 200.00           0.1132     0.1179
+WGS-84 rotating i=53.0 lat=45 357.14           0.2021     0.2105
+ WGS-84 rotating i=97.5 lat=0 200.00           0.1132     0.1123
+ WGS-84 rotating i=97.5 lat=0 357.14           0.2021     0.2005
+WGS-84 rotating i=97.5 lat=60 200.00           0.1132     0.1121
+WGS-84 rotating i=97.5 lat=60 357.14           0.2021     0.2002
+
+(c) Eclipse coast bound (35 min), closed form vs Monte Carlo (20,000 paths, 1 s steps)
+                                                           case  closed_rms_deg  mc_rms_deg  mc_se_deg      z  closed_3sigma_deg  mc_q99_73_deg
+                                        1 deg Sun, 1 deg/h bias          1.1577      1.1612     0.0058 0.5946             3.4731         3.4914
+1 deg Sun, 1.676 deg/h bias (limit for the 20 deg beam at 3 dB)          1.3985      1.4006     0.0070 0.3041             4.1954         4.1913
+    1 deg Sun, 1 deg/h bias, ARW 0.3 deg/rt-h, RRW 1 deg/h/rt-h          1.2079      1.2118     0.0061 0.6529             3.6236         3.6504
+      1 deg Sun, 1 deg/h bias, ARW 1 deg/rt-h, RRW 3 deg/h/rt-h          1.5872      1.5947     0.0080 0.9503             4.7615         4.7219
+
+(d) Largest gyro bias with a 1 deg Sun sensor (allocations read from v2; format 1 requirement = min(walk-off RMS, timing limit / 3))
+ beam_deg  M_dB  walkoff_rms_deg  max_bias_walkoff_deg_h  fmt1_rms_requirement_deg  max_bias_fmt1_deg_h  sun_sensor_needed_with_1deg_h_bias
+       10     3            0.710                     NaN                     0.710                  NaN                               0.404
+       10    10            1.275                   1.355                     1.275                1.355                               1.133
+       20     3            1.398                   1.676                     1.398                1.676                               1.271
+       20    10            2.476                   3.884                     0.873                  NaN                               0.649
+
+(e) Expected served-device loss when the pitch error is Gaussian with RMS = allocation
+ beam_deg  M_dB  rms_deg  expected_loss_pct  loss_at_1sigma_pct  loss_at_3sigma_pct
+       20     3    1.398              1.009                 1.0               9.368
+       20    10    2.476              1.004                 1.0               9.257
+
+------------------------------------------------------------------------------------------------------------
+id     status     stated     computed  claim
+------------------------------------------------------------------------------------------------------------
+V3.1   PASS          0.8       0.8448  known-position tolerance, 357 Hz with 200 Hz oscillator error (worst geometry) km
+V3.2   PASS          2.0    0.0006769  sanity: exact vs closed form on the sphere, max |difference| %
+V3.3   PASS         0.11       0.1132  attitude-derived reference, W = 200 Hz deg
+V3.4   PASS          0.2       0.2021  attitude-derived reference, W = 357 Hz deg
+V3.5   PASS         1.16        1.158  coast bound RMS, 1 deg Sun + 1 deg/h bias deg
+V3.6   PASS         3.47        3.473  coast bound 3-sigma, same case deg
+V3.7   PASS          3.0       0.9503  sanity: Monte Carlo vs closed form, largest |z| 
+V3.8   PASS         0.03      0.01303  sanity: MC 99.73 % quantile vs 3 x RMS, largest relative difference 
+V3.9   PASS         1.68        1.676  largest gyro bias, 20 deg beam at 3 dB, 1 deg Sun sensor deg/h
+V3.10  PASS         True         True  10 deg beam at 3 dB: allocation below the 1 deg Sun-sensor error 
+V3.11a PASS          1.0        1.009  RMS reading: expected loss with Gaussian pitch error (20 deg beam, 3 dB) %
+V3.11b PASS          1.0        1.004  RMS reading: expected loss with Gaussian pitch error (20 deg beam, 10 dB) %
+V3.12  PASS         True         True  10 dB, format 1: binding RMS requirement below the 1 deg Sun-sensor error 
+------------------------------------------------------------------------------------------------------------
+v3 done in 6 s
+
+51 checks, 51 PASS, 0 FAIL, 185 s in all

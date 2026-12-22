@@ -1,0 +1,823 @@
+diff -ruN -x results -x __pycache__ -x CHANGES.diff a/README.md gnssfree-nbiot-validation/README.md
+--- a/README.md	2026-12-21 16:01:33.000000000 +0530
++++ b/README.md	2026-12-22 10:47:14.239820754 +0530
+@@ -1,8 +1,10 @@
+-# GNSS-free NB-IoT from LEO CubeSats: validation suite
++# GNSS-free NB-IoT from LEO CubeSats: validation suite (revision 2)
+ 
+ Reproduces every number in the SmallSat Europe 2027 abstract
+ ("Does GNSS-free CubeSat NB-IoT need a star tracker?") from first principles,
+-with a second, independent method for each claim. 44 checks, all PASS.
++with a second, independent method for each claim. 51 checks, all PASS.
++Revision 2 applies the fixes of an independent code audit; section 6 lists them and
++`CHANGES.diff` holds the line-by-line diff against revision 1.
+ 
+ ## 1. Setup (about 5 minutes)
+ 
+@@ -13,37 +15,37 @@
+ python -m venv .venv
+ source .venv/bin/activate            # Windows: .venv\Scripts\activate
+ pip install -r requirements.txt      # same as: pip install numpy scipy pandas
+-python run_all.py --quick            # smoke test, about 2 minutes on 2 cores
+-python run_all.py                    # full run, about 3-4 minutes on 2 cores
++python run_all.py --quick            # smoke test, about 1.5 minutes on 2 cores
++python run_all.py                    # full run, about 2.5 minutes on 2 cores
+ ```
+ 
+-`run_all.py` exits with code 0 only if every check passes, and writes
+-`results/validation_summary.csv`.
++`run_all.py` runs v1, v2, v3 in that order (v3 reads v2's CSVs), exits with code 0 only if every
++check passes, and writes `results/validation_summary.csv`.
+ 
+ Not needed, and why:
+ 
+-* **skyfield / sgp4**: no claim depends on a real ephemeris. A circular Keplerian
+-  orbit, the WGS-84 ellipsoid and Earth rotation carry all the physics; J2 changes
+-  the orbit over minutes, while every window here lasts under one second.
+-* **Basilisk**: the abstract claims an open-loop eclipse coast bound, not a closed-loop
+-  MEKF result. `v3` checks the bound by propagating the gyro error model sample by
+-  sample. Add Basilisk only if you add a closed-loop attitude-filter claim.
+-* **matplotlib**: the scripts print tables and write CSVs. Plot the CSVs if you want figures.
++* **skyfield / sgp4**: no claim depends on a real ephemeris. A circular Keplerian orbit, the WGS-84
++  ellipsoid and Earth rotation carry all the physics; every window here lasts under one second.
++* **Basilisk**: the abstract claims an open-loop eclipse coast bound, not a closed-loop MEKF result.
++  Add Basilisk only if you add a closed-loop attitude-filter claim.
++* **matplotlib**: the scripts print tables and write CSVs.
+ 
+ ## 2. Folder structure
+ 
+ ```
+ gnssfree-nbiot-validation/
+   README.md              this file
++  CHANGES.diff           diff of revision 2 against revision 1 (code, README, abstract)
+   requirements.txt       numpy, scipy, pandas
+-  gnsslib.py             shared geometry: sphere / WGS-84, Earth rotation, Doppler residual,
+-                         link contour, Monte Carlo samplers, coast bound, check() helper
++  gnsslib.py             shared geometry: sphere / WGS-84, Earth rotation, Doppler residual, link
++                         contour, strip edges, Monte Carlo samplers, coast bound, check() helper
+   v1_doppler_strip.py    strip width, access window, ramp, beam share, WGS-84 effects
+-  v2_timing_walkoff.py   cyclic-prefix limits, timing and walk-off pointing allocations
+-  v3_position_coast.py   known-position tolerance, attitude-derived reference, coast bound
++  v2_timing_walkoff.py   cyclic-prefix limits, timing and walk-off allocations, binding constraint
++  v3_position_coast.py   known-position tolerance, attitude-derived reference, coast bound, gyro limits
+   run_all.py             runs all three, merges the checks
+   abstract_validated.txt the abstract these checks support
+-  results/               CSV tables, checks_v1..3.csv, validation_summary.csv
++  results/               CSV tables, checks_v1..3.csv, validation_summary.csv, old_vs_new.csv,
++                         run_all_output.txt (reference console output)
+ ```
+ 
+ ## 3. The model (shared by every script)
+@@ -52,88 +54,78 @@
+ * The payload pre-compensates the downlink and post-compensates the uplink with the Doppler of a
+   stationary ground point at the beam centre P0. A device locked to the downlink keeps the residual
+   `eps = 2 * (D(device) - D(P0))`, with `D = f/c (v_sat - v_ground) . u` (Earth rotation in `v_ground`).
+-* Link contour: `12 (theta/beam)^2 + 20 log10(R/R_boresight) <= M` (Gaussian main lobe plus range loss).
++* Link contour: `12 (theta/beam)^2 + 20 log10(R / R_ref) <= M`, Gaussian main lobe plus range loss, with
++  **R_ref = 550 km fixed** (fixed EIRP; M is the link margin of the nadir design point). A pointing error
++  or a commanded steering angle moves the beam but does not raise the transmitted power, so a steered beam
++  starts 0.59 dB (20 deg) or 2.59 dB (40 deg) down at its boresight. `v2_delay_spread.csv` also lists the
++  spread for a link budget closed separately at every steering angle (`spread_us_beam_ref`), for comparison.
++* Timing: a common timing advance, with the satellite's NPRACH receive window anchored at the earliest
++  arrival (nearest point of the contour); the round-trip spread `2 (Rmax - Rmin) / c` must fit one cyclic
++  prefix. The timing allocation is a **hard** limit. Walk-off allocations are **RMS** values (1-axis pitch
++  error that loses 1 % of the served devices in expectation). They are compared by reading the hard
++  timing limit at 3 sigma (limit / 3); the 2-axis Rayleigh 99.73 % factor 3.44 is listed as well.
+ * Tolerances: W = 200 Hz (NPRACH test offset, TS 36.141) and W = 357.14 Hz = 1/(2 x 1.4 ms)
+-  (format-0 symbol-group unambiguous range). Cyclic prefixes 66.67 / 266.67 / 800 us (TS 36.211).
++  (format-0 symbol-group unambiguous range; format 1 would be 312.5 Hz). The walk-off allocations do not
++  depend on W (check V2.12). Strip, window and attitude-reference numbers assume zero oscillator error;
++  the known-position tolerance subtracts a 200 Hz oscillator error. Cyclic prefixes 66.67 / 266.67 / 800 us.
+ 
+ ## 4. Scripts: how to run, what to expect
+ 
+-Each script takes `--quick` (fewer Monte Carlo samples) and `--out DIR`, prints its tables and a
+-PASS/FAIL list, and writes CSVs. Random seeds are fixed, so a full run prints the same numbers every time.
++Each script takes `--quick` and `--out DIR`, prints its tables and a PASS/FAIL list, and writes CSVs.
++Random seeds are fixed, so a full run prints the same numbers every time.
+ 
+ ### v1_doppler_strip.py (about 15 s)
+ 
+-Three methods: (a) closed form; (b) a **time-stepped pass**: a device fixed on the rotating Earth,
+-the satellite flown along its orbit, the beam centre recomputed at every step, the window found by
+-root-finding on eps(t), with no gradients or small-angle algebra; (c) a **ground-area Monte Carlo** of the
+-footprint: devices are drawn in a band around the strip (the same random numbers for every geometry, so
+-differences carry almost no noise) and the footprint area comes from quadrature; a second estimator that
+-samples the whole cone cross-checks it.
+-
+-Expected:
++Methods: closed form; a **time-stepped pass** (device fixed on the rotating Earth, satellite flown along its
++orbit, window found by root-finding on eps(t)); the **geometric strip width** (edges found along the strip
++normal, shared with v3); a **band Monte Carlo** of the footprint share, cross-checked by cone sampling.
+ 
+ | Quantity | Value |
+ |---|---|
+-| strip width, W = 200 / 357 Hz | 2.173 / 3.880 km |
+-| access window (time-stepped, sphere) | 0.311 / 0.555 s |
++| strip width, W = 200 / 357 Hz (sphere) | 2.173 / 3.880 km |
++| access window, time-stepped (sphere) | 0.311 / 0.555 s |
+ | residual ramp | -1286.13 Hz/s |
+-| time-stepped vs closed form | agree to 7e-6 (relative) |
+-| beam share, 200 Hz & 40 deg beam / 357 Hz & 10 deg beam | 0.703 % / 5.14 % |
+-| Eq. (5) vs Monte Carlo | within 1.8 % for all 8 cases |
+-| band vs cone-sampling Monte Carlo | agree within 1.7 SE |
+-| rotating WGS-84, instantaneous share change | +4.06 to +4.09 % (i = 53 deg), -0.97 to -1.02 % (i = 97.5 deg) |
+-| rotating WGS-84, access window change | +8.3 to +8.4 % (i = 53), -2.0 % (i = 97.5) |
+-| rotating WGS-84, ramp | 1187 Hz/s (i = 53) to 1312 Hz/s (i = 97.5) |
++| beam share, 200 Hz & 40 deg / 357 Hz & 10 deg | 0.703 % / 5.14 % |
++| rotating WGS-84: strip width, 357 Hz | 4.038 km (i = 53 deg), 3.840 km (i = 97.5 deg) |
++| rotating WGS-84: speed of the strip over the ground | 6.711 km/s (i = 53), 7.055 km/s (i = 97.5) vs 6.986 sphere |
++| rotating WGS-84: access window | +8.3 to +8.4 % (i = 53), -2.0 % (i = 97.5) |
++| rotating WGS-84: ramp | 1187 Hz/s (i = 53) to 1312 Hz/s (i = 97.5) |
++| rotating WGS-84: instantaneous share | +4.06 to +4.09 % (i = 53), -0.97 to -1.02 % (i = 97.5) |
+ | strip tilt from Earth rotation | 1.5 to 3.7 deg |
+-| WGS-84 with rotation off | share within 0.06 %, window within 0.13 % of the sphere |
+-
+-`--quick` halves the Monte Carlo samples here; every check still passes.
+-
+-Why the window moves twice as much as the share: Earth rotation widens the strip (gradient
+-smaller by about 4 % on a prograde orbit) **and** slows the device's motion through it (ground-track
+-speed relative to the surface smaller by about 4 %).
+ 
+-### v2_timing_walkoff.py (about 2.5 min; most of the run)
++The window moves about twice as much as the strip width because Earth rotation both widens the strip
++(about 4 %) and slows the strip's motion over the ground (about 4 % on a 53 deg orbit). V1.17 checks that
++window = width / crossing speed to 1e-8.
+ 
+-* Delay spread over the link contour by two methods (contour traced in every azimuth with the extreme
+-  azimuth refined by optimisation, and a brute-force 2-D grid): they agree within 0.5 us.
+-* Timing allocation: union of the contours over pointing errors in 4 directions (and, as a check, 16),
+-  common timing advance, spread <= cyclic prefix.
+-* Walk-off allocation: Monte Carlo of the strip on the ground; the beam is mispointed in pitch while the
+-  reference stays at P0; allocation = error at which 1 % of the devices served with perfect pointing lose
+-  their pass. Standard error from 4 independent batches.
+-
+-Expected:
++### v2_timing_walkoff.py (about 2 min)
+ 
+ | Quantity | Value |
+ |---|---|
+ | 20 deg nadir beam, 3 dB: delay spread | 58.74 us (fits format 0, 66.67 us) |
+-| 20 deg steering: smallest spread over beams 10-40 deg, 3 and 10 dB | 270.9 us (> 266.67: formats 0 and 1 overrun) |
+-| 40 deg steering: smallest spread | 823.1 us (> 800: all formats overrun) |
+-| timing allocation, 20 deg beam: format 0 at 3 dB / format 1 at 3 dB / format 1 at 10 dB | 0.658 / 11.06 / 2.608 deg (16 directions: identical) |
+-| walk-off allocation, 20 deg beam, 3 dB / 10 dB | 1.434 +- 0.002 / 2.540 +- 0.005 deg |
+-| walk-off allocation, 10 deg beam, 3 dB | 0.714 deg |
+-| rotating WGS-84, change of the 20 deg beam allocations | -0.5 to +0.8 % |
+-| allocation at W = 200 Hz vs 357 Hz | differ by 0.003 deg (W-independent) |
+-| roll error of the same size | loses < 0.01 % (pitch is the worst axis) |
+-| at 10 dB: walk-off 2.540 vs timing 2.608 deg | walk-off binds |
+-
+-### v3_position_coast.py (about 15-25 s)
++| 20 deg steering: spread, 10 / 20 / 30 / 40 deg beams at 3 dB | 242.4 / 465.2 / 652.7 / 796.3 us |
++| 20 deg steering: format 0 | overruns for every beam |
++| 20 deg steering: format 1 | overruns for beams of 20 deg or wider; a 10 deg beam at 3 dB fits (242.4 us) |
++| 40 deg steering: smallest spread | 312.8 us (format 1 overruns for every beam) |
++| timing allocation (hard), 20 deg beam: format 0 at 3 dB / format 1 at 3 dB / format 1 at 10 dB | 0.660 / 11.38 / 2.618 deg |
++| walk-off allocation (RMS), 20 deg beam, 3 dB / 10 dB | 1.398 +- 0.002 / 2.476 +- 0.005 deg |
++| walk-off allocation (RMS), 10 deg beam, 3 dB / 10 dB | 0.710 / 1.275 deg |
++| binding constraint, format 1, 3 dB | walk-off: 1.398 deg RMS (timing / 3 = 3.79) |
++| binding constraint, format 1, 10 dB | **timing**: 2.618 / 3 = 0.873 deg RMS (walk-off 2.476) |
++| binding constraint, format 0, 3 dB | timing: 0.220 deg RMS |
++| rotating WGS-84 change of the walk-off allocations | -0.55 to +0.79 % |
++| roll error of the same size | -0.28 to +0.004 % (a small gain: oblique ground area) |
+ 
+-Expected:
++### v3_position_coast.py (about 10 s; reads v2's CSVs)
+ 
+ | Quantity | Value |
+ |---|---|
+ | known-position tolerance, 357 Hz with 200 Hz oscillator error | 0.854 km (sphere), 0.845 to 0.889 km (rotating WGS-84) |
+-| attitude-derived reference, 200 / 357 Hz | 0.113 / 0.202 deg (0.112 to 0.211 on rotating WGS-84) |
++| attitude-derived reference, 200 / 357 Hz | 0.113 / 0.202 deg |
+ | coast bound, 1 deg Sun + 1 deg/h bias, 35 min | 1.158 deg RMS, 3.47 deg 3-sigma |
+-| Monte Carlo of the gyro model (20,000 paths, 1 s steps) | within 1 SE of the closed form in all 4 cases |
+-| largest gyro bias, 20 deg beam, 3 dB / 10 dB | 1.76 / 4.02 deg/h |
+-| 10 deg beam at 3 dB | allocation 0.716 deg < 1 deg Sun sensor: needs a better Sun sensor |
+-| Gaussian pitch error with RMS = allocation | expected loss 1.00 % (3 dB), 1.01 % (10 dB) |
+-
+-The last line is why the allocations are quoted as RMS: the served-device loss grows with the square of
+-the error, so its expectation under a Gaussian error equals the loss at the RMS value.
++| largest gyro bias, 1 deg Sun sensor, 20 deg beam, 3 dB | 1.676 deg/h |
++| 20 deg beam at 10 dB, format 1 | requirement 0.873 deg RMS < 1 deg Sun sensor: needs a better Sun sensor |
++| 10 deg beam at 3 dB | 0.710 deg < 1 deg Sun sensor: needs a better Sun sensor |
++| Gaussian pitch error with RMS = allocation | expected loss 1.01 % (3 dB), 1.00 % (10 dB); 9.37 % / 9.26 % at 3 sigma |
+ 
+ ## 5. Sanity checks that guard against bugs
+ 
+@@ -141,35 +133,49 @@
+ |---|---|
+ | V1.6 time-stepped pass = closed form (7e-6) | sign, unit or frame errors in the Doppler model |
+ | V1.9 Monte Carlo share = Eq. (5) (< 3 %) | a wrong ground-area weight |
+-| V1.16 band = cone-sampling estimator (< 3 SE) | a bias from sampling only near the strip |
+ | V1.13 WGS-84 without rotation = sphere | ellipsoid errors masquerading as rotation effects |
++| V1.16 band = cone-sampling estimator (< 3 SE) | a bias from sampling only near the strip |
++| V1.17 window = geometric width / ground speed | a strip width computed with the wrong ground speed (the revision-1 bug) |
+ | V2.4 grid = optimisation (< 1 us) | a missed contour extreme |
+ | V2.7 16 = 4 error directions | an optimistic timing union |
+ | V2.12 allocation independent of W | a strip-width artefact in the walk-off count |
+-| V2.13 roll loss ~ 0 | a wrong mispointing axis |
+-| V2.15 Eq. (6) within 5 % of Monte Carlo | a gross Monte Carlo error |
++| V2.13a/b roll loss within +-0.5 % | a wrong mispointing axis (both signs checked) |
++| V2.14a/b binding constraint on a common RMS basis | comparing an RMS allocation with a hard limit |
++| V2.15 Eq. (6) within 5 % of Monte Carlo, beyond 3 SE of MC noise | a gross Monte Carlo error (Eq. (6), a flat-geometry closed form, overstates the 10 dB allocation by 4.9 %: quote the Monte Carlo value) |
+ | V3.2 exact = closed form (< 0.001 %) | errors in the known-position geometry |
+-| V3.7-3.8 Monte Carlo = coast bound, Gaussian tails | unit errors (deg/h vs deg/rt-h) in the bound |
++| V3.7-3.8 Monte Carlo = coast bound, Gaussian tails | unit errors in the bound (this checks the algebra, not a filter) |
++| V3.11a/b expected loss 1 % at both contours | a wrong RMS reading of the allocation |
++
++## 6. Revision 2: audit fixes and their effect
++
++| Fix | Effect |
++|---|---|
++| `gnsslib`: link-budget reference range fixed at 550 km (was the mispointed / steered boresight range) | walk-off 1.434 -> **1.398 deg** (3 dB), 2.540 -> **2.476 deg** (10 dB); gyro limit 1.76 -> **1.68 deg/h**; 20 deg steering, 10 deg beam: 270.9 -> 242.4 us (now fits format 1); 40 deg steering: 823 -> 313 us |
++| `gnsslib`: spread docstrings state the receive-window anchoring (earliest arrival) | documentation only |
++| `v1`: strip width from geometry, not crossing time x non-rotating ground speed | rotating i = 53: 4.203 -> **4.038 km** (= 2 x v3 half-width) |
++| `v2`: binding constraint compares RMS with hard limit / 3 | 10 dB, format 1: was "walk-off binds", now **timing binds (0.873 deg RMS)** |
++| `v2`: V2.13 checks both signs of the roll loss; V2.1/V2.2 restated for the corrected spreads | |
++| `v3`: reads v2's allocations and loss curve (no second Monte Carlo); bias label computed | v2 and v3 now share one set of walk-off numbers |
++| `v3`: V3.11 checks both contours, logs the 3-sigma loss; V3.12 added | |
++| `v2`: V2.15 allows 3 SE of Monte Carlo noise, like V2.8-V2.10 (the 5 % limit is unchanged) | quick mode no longer fails on noise |
+ 
+-## 6. What this validation changed in the abstract
++Full old-vs-new numbers: `results/old_vs_new.csv`.
+ 
+-* **Walk-off allocations corrected**: 1.42 -> **1.43 deg** (3 dB) and 2.58 -> **2.54 deg** (10 dB).
+-  The old values came from a Simpson quadrature on a 4,001-point grid, which resolves the step where the
+-  strip leaves the contour only to first order. Refining that same quadrature to 64,001 and 256,001 points
+-  converges to 1.430 and 2.545 deg, matching this Monte Carlo (1.434 +- 0.002 and 2.540 +- 0.005).
+-  2.545 is quoted as 2.54 (rounded toward the stricter requirement).
+-* **WGS-84 effect**: under **1 %** (the earlier "under 2 %" compared WGS-84 against the under-resolved sphere value).
+-* **Gyro limit**: **1.75 deg/h** (was 1.7).
+-* **New**: Earth rotation changes the access window by -2 to +8 % and the ramp to 1187-1312 Hz/s.
+-* Unchanged: strips, windows, ramp, timing limits, known-position and attitude-reference tolerances, coast bound.
++Earlier (revision 1) correction, kept: the quadrature that gave 1.42 / 2.58 deg was under-resolved; this
++Monte Carlo replaced it.
+ 
+ ## 7. What the code does not establish
+ 
+-* A real antenna pattern (Gaussian main lobe only), orbit perturbations or attitude dynamics.
+-* Any closed-loop attitude-filter (MEKF) performance: the coast bound is an open-loop error budget.
++* A real antenna pattern (Gaussian main lobe; a uniform aperture's 10 dB contour is narrower), scan loss,
++  orbit perturbations or attitude dynamics.
++* Closed-loop attitude-filter (MEKF) performance, attitude control error or antenna alignment: the coast
++  bound is an open-loop knowledge budget.
+ * Gyro and Sun-sensor numbers for a specific unit: the inputs are scenario values, not datasheet values.
+-* NPRACH detection performance (held until the detection simulator passes its reference check).
++* NPRACH detection, the random-access procedure (Msg2/Msg3) or how a device times its transmission into
++  the window: the suite bounds the geometry only.
+ 
+ ## 8. Reference output
+ 
+-`results/run_all_output.txt` is the complete console output of the full run (44 checks, 44 PASS). Compare your run against it line by line: with the fixed seeds every number should match to the printed digits, apart from the last digit of Monte Carlo values on a different numpy version.
++`results/run_all_output.txt` is the console output of the full run (51 checks, 51 PASS). With the fixed
++seeds your numbers should match it to the printed digits, apart from the last digit of Monte Carlo values
++on a different numpy version.
+diff -ruN -x results -x __pycache__ -x CHANGES.diff a/abstract_validated.txt gnssfree-nbiot-validation/abstract_validated.txt
+--- a/abstract_validated.txt	2026-12-21 15:52:32.000000000 +0530
++++ b/abstract_validated.txt	2026-12-22 10:44:43.378308912 +0530
+@@ -1,3 +1,3 @@
+ Title: Does GNSS-free CubeSat NB-IoT need a star tracker?
+ 
+-Release-17 NB-IoT over satellite assumes every device has GNSS. We study a GNSS-free alternative: a LEO CubeSat payload compensates both links at one ground reference while devices lock to the downlink. Residuals then depend only on device position, so pointing error slides the beam across a fixed strip of tolerable Doppler instead of biasing devices. At 550 km and 2 GHz, NPRACH tolerances of 200 and 357 Hz give strips 2.2 and 3.9 km wide, crossed in 0.31 or 0.56 s (-2 to +8 percent on a rotating Earth) as the residual ramps at 1286 Hz/s. With a common timing advance, formats 0 and 1 overrun the cyclic prefix at 20 deg of steering. Served-device counts set the requirement: for a 1 percent per-pass loss, a 20 deg nadir beam on format 1 allows 1.43 deg RMS at its 3 dB contour and 2.54 deg at 10 dB, within 1 percent on rotating WGS-84. Devices that know their position to 0.8 km stay within 357 Hz despite a 200 Hz oscillator error. Only a reference computed from attitude needs 0.11 to 0.20 deg. Otherwise the gyro, not a star tracker, sets the requirement: through a 35 min eclipse with 1 deg sunlit error, a bias-driven coast bound allows 1.75 deg/h on a 20 deg beam at its 3 dB contour, alignment excluded; at that contour a 10 deg beam needs a better Sun sensor. Released scripts reproduce every number against Monte Carlo and time-stepped passes over rotating WGS-84.
++Release-17 satellite NB-IoT assumes GNSS in every device. This study examines a GNSS-free alternative: a LEO CubeSat payload compensates both links at one ground reference while devices lock to the downlink. Residuals then depend only on device position, so pointing error slides the beam across a fixed strip of tolerable Doppler instead of biasing devices. At 550 km and 2 GHz, tolerances of 200 and 357 Hz give strips 2.2 and 3.9 km wide, crossed in 0.31 or 0.56 s as the residual ramps at 1286 Hz/s. With fixed EIRP, 20 deg of steering pushes format 1 past its cyclic prefix for beams of 20 deg or wider. For a 1 percent expected per-pass loss, a 20 deg nadir beam on format 1 allows 1.40 deg RMS pitch error at its 3 dB contour; at 10 dB the cyclic prefix binds first: 2.62 deg hard, 0.87 deg RMS. Rotating WGS-84 moves the walk-off limits under 1 percent. Devices knowing their position to 0.8 km stay within 357 Hz despite a 200 Hz oscillator error. Only a reference computed from attitude needs 0.11 to 0.20 deg. Otherwise the gyro, not a star tracker, governs: through a 35 min eclipse with 1 deg sunlit error, a bias-driven coast bound allows 1.68 deg/h on a 20 deg beam at its 3 dB contour, alignment excluded; a 10 deg beam, or the 10 dB contour, needs a better Sun sensor. Released scripts reproduce every number against Monte Carlo and time-stepped passes over rotating WGS-84.
+diff -ruN -x results -x __pycache__ -x CHANGES.diff a/gnsslib.py gnssfree-nbiot-validation/gnsslib.py
+--- a/gnsslib.py	2026-12-21 15:56:40.000000000 +0530
++++ b/gnsslib.py	2026-12-22 10:36:48.475740525 +0530
+@@ -11,7 +11,10 @@
+         eps = KAPPA * (D(device) - D(P0)),   KAPPA = 2,
+     with D = f/c * (v_sat - v_ground) . u_hat (u_hat: satellite-to-ground unit vector).
+   * Link contour of a beam with half-power width `beam`:
+-        12 (theta/beam)^2 + 20 log10(R/R_boresight) <= M   (Gaussian main lobe + range loss).
++        12 (theta/beam)^2 + 20 log10(R/R_ref) <= M   (Gaussian main lobe + range loss),
++    with R_ref = the nominal nadir slant range (550 km), fixed: the payload has a fixed EIRP and M is
++    the link margin of the nadir design point. A pointing error or a commanded steering angle moves
++    the beam but does not raise the transmitted power, so the range loss is always counted from 550 km.
+ Coordinates: e1 = along-track (horizontal part of the satellite velocity), e2 = cross-track,
+ e3 = nadir. A direction is written D = u e1 + v e2 + e3 (gnomonic coordinates u, v).
+ Only numpy and scipy are needed.
+@@ -128,6 +131,7 @@
+         self.e1 = unit(self.vs - (self.vs @ self.e3) * self.e3)
+         self.e2 = np.cross(self.e3, self.e1)
+         self.h_true = np.linalg.norm(self.rs - self.P0)
++        self.R_nom = self.h_true          # link-budget reference range: nominal nadir slant range (fixed)
+         self.Dref = self.doppler(self.P0[None, :], self.e3[None, :])[0]
+ 
+     # -------------------------------------------------------------- rays
+@@ -211,6 +215,21 @@
+     return np.degrees(brentq(g, 1e-9, np.arcsin(R_SPHERE / RS) - 1e-6))
+ 
+ 
++def strip_edges(sc, level):
++    """Ground distances (m) from the reference P0 to the two strip edges, |eps| = level, measured along
++    the strip normal (the direction of the residual gradient). Their sum is the physical strip width on
++    the (rotating) Earth; the smaller one is the known-position tolerance when level = W - nu."""
++    gu, gv = sc.gradient()
++    n = np.array([gu, gv]) / np.hypot(gu, gv)
++    out = []
++    for s in (1.0, -1.0):
++        f = lambda r: abs(sc.eps(np.array([s * r * n[0]]), np.array([s * r * n[1]]))[0]) - level
++        r = brentq(f, 0.0, 0.05, xtol=1e-12)
++        _, p = sc.hit(sc.rays(np.array([s * r * n[0]]), np.array([s * r * n[1]])))
++        out.append(float(np.linalg.norm(p[0] - sc.P0)))
++    return out[0], out[1]
++
++
+ # ------------------------------------------------------------------ Monte Carlo share
+ def share_mc(scenes, W, beam_deg, n=4_000_000, seed=11, chunk=1_000_000):
+     """Fraction of ground area inside the half-power cone (no range loss) that lies in the strip.
+@@ -338,8 +357,9 @@
+         b = self.sc.boresight(delta, beta)
+         Dn, logR = (self.Dn, self.logR) if idx is None else (self.Dn[idx], self.logR[idx])
+         th = np.degrees(np.arccos(np.clip(Dn @ b, -1, 1)))
+-        Rb = self.sc.slant(b[None, :])[0]
+-        L = 12 * (th / self.beam) ** 2 + 20 * (logR - np.log10(Rb))
++        # range loss from the fixed nominal nadir range: a pointing error moves the beam, it does not
++        # raise the EIRP (the earlier code used the mispointed boresight range, a phantom margin gain)
++        L = 12 * (th / self.beam) ** 2 + 20 * (logR - np.log10(self.sc.R_nom))
+         return L <= self.M
+ 
+     def served(self, delta, beta=0.0, idx=None):
+@@ -381,11 +401,12 @@
+     return q1, np.cross(b, q1)
+ 
+ 
+-def contour_edge(sc, b, beam_deg, M, phi):
+-    """Off-boresight angle (rad) where a ray leaving b at azimuth phi first leaves the contour."""
++def contour_edge(sc, b, beam_deg, M, phi, R_ref=None):
++    """Off-boresight angle (rad) where a ray leaving b at azimuth phi first leaves the contour.
++    R_ref: link-budget reference range (default: the scene's fixed nominal nadir range)."""
+     phi = np.atleast_1d(phi)
+     q1, q2 = _frame(sc, b)
+-    Rb = sc.slant(b[None, :])[0]
++    Rb = sc.R_nom if R_ref is None else R_ref
+     dirs = np.cos(phi)[:, None] * q1 + np.sin(phi)[:, None] * q2
+ 
+     def loss(th):
+@@ -410,17 +431,21 @@
+     return lo, dirs
+ 
+ 
+-def delay_extremes(sc, b, beam_deg, M, n_phi=360):
++def delay_extremes(sc, b, beam_deg, M, n_phi=360, R_ref=None):
+     """(Rmin, Rmax) slant range over the link contour around boresight b, with the azimuth of the
+-    extremes refined by bounded scalar optimisation (no azimuth grid limit)."""
++    extremes refined by bounded scalar optimisation (no azimuth grid limit). (NaN, NaN) if even the
++    boresight does not close the link (the beam covers nobody)."""
++    Rr = sc.R_nom if R_ref is None else R_ref
++    if 20 * np.log10(sc.slant(b[None, :])[0] / Rr) > M:
++        return np.nan, np.nan
+     q1, q2 = _frame(sc, b)
+     phis = np.linspace(0, 2 * np.pi, n_phi, endpoint=False)
+-    th, dirs = contour_edge(sc, b, beam_deg, M, phis)
++    th, dirs = contour_edge(sc, b, beam_deg, M, phis, Rr)
+     d = np.cos(th)[:, None] * b + np.sin(th)[:, None] * dirs
+     R = sc.slant(d)
+ 
+     def R_at(phi):
+-        t, dd = contour_edge(sc, b, beam_deg, M, np.array([phi]))
++        t, dd = contour_edge(sc, b, beam_deg, M, np.array([phi]), Rr)
+         return sc.slant(np.cos(t)[:, None] * b + np.sin(t)[:, None] * dd)[0]
+ 
+     step = 2 * np.pi / n_phi
+@@ -431,9 +456,8 @@
+     # minimum: nadir if inside the contour, else on the edge
+     nad = sc.e3
+     Rn = sc.slant(nad[None, :])[0]
+-    Rb = sc.slant(b[None, :])[0]
+     thn = np.degrees(np.arccos(np.clip(nad @ b, -1, 1)))
+-    if 12 * (thn / beam_deg) ** 2 + 20 * np.log10(Rn / Rb) <= M:
++    if 12 * (thn / beam_deg) ** 2 + 20 * np.log10(Rn / Rr) <= M:
+         Rmin = Rn
+     else:
+         j = int(np.nanargmin(R))
+@@ -443,10 +467,10 @@
+     return Rmin, Rmax
+ 
+ 
+-def delay_extremes_grid(sc, b, beam_deg, M, n=1201):
++def delay_extremes_grid(sc, b, beam_deg, M, n=1201, R_ref=None):
+     """Brute-force cross-check: (Rmin, Rmax) over a 2-D gnomonic grid around b."""
+     q1, q2 = _frame(sc, b)
+-    Rb = sc.slant(b[None, :])[0]
++    Rb = sc.R_nom if R_ref is None else R_ref
+     X = np.tan(np.radians(min(beam_deg / 2 * np.sqrt((M + 8) / 3) + 3, 80)))
+     for stage in range(2):
+         x = np.linspace(-X, X, n)
+@@ -466,15 +490,23 @@
+     return np.nanmin(R[ins]), np.nanmax(R[ins])
+ 
+ 
+-def spread_us(sc, boresights, beam_deg, M):
+-    ex = [delay_extremes(sc, b, beam_deg, M) for b in boresights]
++def spread_us(sc, boresights, beam_deg, M, R_ref=None):
++    """Round-trip arrival spread 2 (Rmax - Rmin) / c (us) over the union of the contours.
++    Requiring it to fit one cyclic prefix assumes every device applies the same timing advance and the
++    satellite anchors its NPRACH receive window at the EARLIEST arrival (the nearest point, Rmin), which
++    it can do because it knows the geometry. A window anchored at the beam centre would need room on
++    both sides of the centre arrival and is a stricter condition than this one."""
++    ex = [delay_extremes(sc, b, beam_deg, M, R_ref=R_ref) for b in boresights]
++    if any(np.isnan(e[0]) for e in ex):
++        return np.nan
+     return 2 * (max(e[1] for e in ex) - min(e[0] for e in ex)) / C * 1e6
+ 
+ 
+ def timing_allocation(sc, beam_deg, M, fmt, steer_deg=0.0, n_dir=4, dmax=20.0, tol=1e-3):
+     """Largest pointing error (deg) for which the union of the contours over error directions
+-    (n_dir azimuths, plus zero error) keeps the round-trip spread within one cyclic prefix
+-    (common timing advance for the beam centre). NaN: infeasible at zero error; inf: above dmax."""
++    (n_dir azimuths, plus zero error) keeps the round-trip spread within one cyclic prefix (common
++    timing advance, receive window anchored at the earliest arrival; see spread_us). A hard limit, not
++    an RMS value. NaN: infeasible at zero error; inf: above dmax."""
+     T = CP_US[fmt]
+     b0 = sc.boresight(steer_deg, 90.0)
+     q1, q2 = _frame(sc, b0)
+diff -ruN -x results -x __pycache__ -x CHANGES.diff a/v1_doppler_strip.py gnssfree-nbiot-validation/v1_doppler_strip.py
+--- a/v1_doppler_strip.py	2026-12-21 15:57:01.000000000 +0530
++++ b/v1_doppler_strip.py	2026-12-22 10:37:07.154528963 +0530
+@@ -15,6 +15,8 @@
+   V1.14   Earth rotation changes the access window by -2 % (i = 97.5 deg) to +8 % (i = 53 deg)
+   V1.15   ... and the ramp to 1187-1312 Hz/s (time-stepped pass)
+   V1.16   sanity: two Monte Carlo estimators of the beam share agree (within 3 SE)
++  V1.17   sanity: time-stepped window = geometric strip width / speed of the sub-satellite point over
++          the rotating ground, along the strip normal (ties the pass simulation to the geometry)
+ 
+ Three independent methods: (a) closed form, (b) a time-stepped pass of a fixed ground device
+ under a circular orbit over a rotating Earth (no gradients, no small-angle algebra), (c) a
+@@ -74,6 +76,19 @@
+     return eps
+ 
+ 
++def ssp_ground_velocity(sc, dt=0.01):
++    """Velocity (m/s, Earth-fixed frame) of the geodetic sub-satellite point at t = 0, i.e. how fast the
++    strip, which travels with the satellite, moves over the rotating ground."""
++    r0, v0 = sc.rs.copy(), sc.vs.copy()
++    n = np.sqrt(g.MU / np.linalg.norm(r0) ** 3)
++    pts = []
++    for t in (-dt, dt):
++        rs = r0 * np.cos(n * t) + v0 / n * np.sin(n * t)
++        lat, lon = g.ecef_to_geodetic_latlon(rz(sc.omega[2] * t).T @ rs, sc.a, sc.b)
++        pts.append(g.geodetic_point(lat, lon, sc.a, sc.b))
++    return (pts[1] - pts[0]) / (2 * dt)
++
++
+ def window_and_ramp(eps, W):
+     t1 = brentq(lambda t: eps(t) - W, -3.0, 0.0, xtol=1e-9)
+     t2 = brentq(lambda t: eps(t) + W, 0.0, 3.0, xtol=1e-9)
+@@ -109,10 +124,15 @@
+     for c in CASES:
+         sc = g.Scene(*c)
+         eps = pass_residual(sc)
++        gu, gv = sc.gradient()
++        n_ground = (gu * sc.e1 + gv * sc.e2) / np.hypot(gu, gv)      # strip normal on the ground
++        v_cross = abs(ssp_ground_velocity(sc) @ n_ground)             # strip speed over the ground, m/s
+         for W in (g.W_TEST, g.W_FMT0):
+             TW, ramp, nl = window_and_ramp(eps, W)
++            width = sum(g.strip_edges(sc, W))                         # physical width on this Earth model
+             rows.append(dict(case=label(c), W_Hz=round(W, 2), window_s=TW, ramp_Hz_s=ramp, max_nonlinearity_Hz=nl,
+-                             strip_width_km=TW * g.ground_speed() / 1e3))
++                             strip_width_km=width / 1e3, crossing_speed_km_s=v_cross / 1e3,
++                             window_from_geometry_s=width / v_cross))
+     td = pd.DataFrame(rows)
+     base = td[td.case == "sphere, no rotation"].set_index("W_Hz").window_s
+     td["window_vs_sphere_pct"] = [100 * (r.window_s / base[r.W_Hz] - 1) for r in td.itertuples()]
+@@ -181,6 +201,8 @@
+     g.check("V1.14b", "rotating WGS-84: largest access-window shortening (i = 97.5 deg)", -2.0, rot.window_vs_sphere_pct.min(), 0.1, unit_="%")
+     g.check("V1.15a", "rotating WGS-84: slowest ramp", 1187, abs(rot.ramp_Hz_s).min(), 1.0, unit_="Hz/s")
+     g.check("V1.15b", "rotating WGS-84: fastest ramp", 1312, abs(rot.ramp_Hz_s).max(), 1.0, unit_="Hz/s")
++    g.check("V1.17", "sanity: time-stepped window vs width / ground crossing speed, max relative difference",
++            0.005, float(np.max(np.abs(td.window_s / td.window_from_geometry_s - 1))), kind="max")
+     g.print_checks(g.CHECKS)
+     pd.DataFrame(g.CHECKS).to_csv(out / "checks_v1.csv", index=False)
+     print(f"v1 done in {time.time() - t0:.0f} s")
+diff -ruN -x results -x __pycache__ -x CHANGES.diff a/v2_timing_walkoff.py gnssfree-nbiot-validation/v2_timing_walkoff.py
+--- a/v2_timing_walkoff.py	2026-12-21 15:51:58.000000000 +0530
++++ b/v2_timing_walkoff.py	2026-12-22 10:46:58.709767401 +0530
+@@ -3,28 +3,39 @@
+ v2_timing_walkoff.py - cyclic-prefix limits and pointing allocations.
+ 
+ Claims checked
+-  V2.1   at 20 deg steering every beam overruns the format 0 and format 1 cyclic prefix
+-  V2.2   at 40 deg steering every beam overruns all three formats
++  V2.1a  at 20 deg steering every beam (10-40 deg, 3 and 10 dB) overruns the format 0 cyclic prefix
++  V2.1b  at 20 deg steering every beam of 20 deg or wider overruns the format 1 cyclic prefix
++  V2.1c  at 20 deg steering a 10 deg beam at 3 dB still fits format 1 (fixed-EIRP link budget)
++  V2.2   at 40 deg steering every beam overruns the format 1 cyclic prefix
+   V2.3   a 20 deg nadir beam fits format 0 at its 3 dB contour (zero pointing error)
+   V2.4   sanity: boundary-optimisation and brute-force grid give the same delay spread
+-  V2.5   timing allocation, 20 deg nadir beam, format 0 at 3 dB: 0.66 deg
+-  V2.6   timing allocation, 20 deg nadir beam, format 1 at 10 dB: 2.61 deg
++  V2.5   timing allocation (hard limit), 20 deg nadir beam, format 0 at 3 dB: 0.66 deg
++  V2.6   timing allocation (hard limit), 20 deg nadir beam, format 1 at 10 dB: 2.62 deg
+   V2.7   sanity: 16 error directions instead of 4 do not tighten the timing allocations by > 0.02 deg
+-  V2.8   walk-off allocation (1 % of served devices lose their pass), 20 deg beam, 3 dB: 1.43 deg
+-  V2.9   same at 10 dB: 2.54 deg (2.545 rounded down)
++  V2.8   walk-off allocation (RMS pitch error for 1 % expected loss of served devices), 20 deg beam, 3 dB: 1.40 deg
++  V2.9   same at 10 dB: 2.48 deg
+   V2.10  10 deg beam at 3 dB: 0.71 deg (below a 1 deg Sun sensor)
+   V2.11  rotating WGS-84 changes the 20 deg beam allocations by under 1 %
+   V2.12  sanity: the allocation does not depend on the tolerance W (200 vs 357 Hz)
+-  V2.13  sanity: a cross-track (roll) error of the same size loses < 0.2 % (pitch is the worst axis)
+-  V2.14  at 10 dB, walk-off (served devices) binds before timing for format 1
+-  V2.15  sanity: closed-form Eq. (6) within 5 % of the Monte Carlo allocation
++  V2.13a sanity: a cross-track (roll) error of the same size loses at most 0.5 % ...
++  V2.13b ... and gains at most 0.5 % (a small gain is real: the shifted contour covers slightly more
++         oblique, hence larger, ground area of the strip); either way pitch (1 %) is the worst axis
++  V2.14a 10 dB, format 1: the hard timing limit, read at 3 sigma (limit / 3), binds before the walk-off RMS
++  V2.14b 3 dB, format 1: the walk-off RMS binds before the timing limit read at 3 sigma
++  V2.15  sanity: closed-form Eq. (6) within 5 % of the Monte Carlo allocation, after 3 SE of MC noise
+ 
+ Methods
+-  * Delay spread: the link contour 12 (theta/beam)^2 + 20 log10(R/R_b) <= M is traced in every
+-    azimuth (first exit, bisection) and the azimuth of the largest and smallest slant range is refined
+-    by bounded scalar optimisation; a brute-force 2-D grid cross-checks it.
++  * Link contour: 12 (theta/beam)^2 + 20 log10(R/R_ref) <= M with R_ref = 550 km fixed (fixed EIRP, M is
++    the nadir link margin). A steered beam therefore starts 0.59 dB (20 deg) or 2.59 dB (40 deg) down at its
++    boresight. The table also lists the spread with R_ref = commanded boresight range (a link budget
++    closed separately for every steering angle), for comparison only.
++  * Delay spread: the contour is traced in every azimuth (first exit, bisection) and the azimuth of the
++    largest and smallest slant range is refined by bounded scalar optimisation; a brute-force 2-D grid
++    cross-checks it. Spread = 2 (Rmax - Rmin) / c: common timing advance, receive window anchored at the
++    earliest arrival.
+   * Timing allocation: union of contours over pointing errors in n_dir directions plus zero error,
+-    common timing advance for the beam centre, round-trip spread <= cyclic prefix; bisection.
++    round-trip spread <= cyclic prefix; bisection. This is a HARD limit. To compare it with an RMS
++    allocation it is divided by 3 (1-axis 3 sigma); the 2-axis Rayleigh 99.73 % factor 3.44 is listed too.
+   * Walk-off allocation: ground-area Monte Carlo of the strip (gnsslib.WalkoffMC); the reference stays
+     at the nominal beam centre while the beam is mispointed in pitch.
+ 
+@@ -65,13 +76,15 @@
+     print("\n(b) Round-trip delay spread over the link contour (us), zero pointing error, cross-track steering")
+     rows = []
+     for steer in (0, 20, 40):
++        b = sph.boresight(steer, 90.0)
++        R_cmd = sph.slant(b[None, :])[0]
+         for M in (3, 10):
+             for beam in (10, 20, 30, 40):
+-                b = sph.boresight(steer, 90.0)
+-                Rmin, Rmax = g.delay_extremes(sph, b, beam, M)
+-                S = 2 * (Rmax - Rmin) / g.C * 1e6
++                S = g.spread_us(sph, [b], beam, M)                       # fixed 550 km reference
++                S_cmd = g.spread_us(sph, [b], beam, M, R_ref=R_cmd)      # per-steering link budget
+                 rows.append(dict(steer_deg=steer, M_dB=M, beam_deg=beam, spread_us=S,
+-                                 fits_fmt0=S <= g.CP_US[0], fits_fmt1=S <= g.CP_US[1], fits_fmt2=S <= g.CP_US[2]))
++                                 fits_fmt0=S <= g.CP_US[0], fits_fmt1=S <= g.CP_US[1], fits_fmt2=S <= g.CP_US[2],
++                                 boresight_loss_dB=20 * np.log10(R_cmd / sph.R_nom), spread_us_beam_ref=S_cmd))
+     sp = pd.DataFrame(rows)
+     print(sp.round(1).to_string(index=False))
+     print(f"    cyclic prefixes: format 0 {g.CP_US[0]:.2f} us, format 1 {g.CP_US[1]:.2f} us, format 2 {g.CP_US[2]:.2f} us")
+@@ -93,7 +106,8 @@
+     for fmt, M in ((0, 3), (1, 3), (1, 10), (2, 10)):
+         al4 = g.timing_allocation(sph, 20, M, fmt, n_dir=4)
+         al16 = g.timing_allocation(sph, 20, M, fmt, n_dir=16)
+-        trows.append(dict(format=fmt, M_dB=M, alloc_4dir_deg=al4, alloc_16dir_deg=al16))
++        trows.append(dict(format=fmt, M_dB=M, alloc_4dir_deg=al4, alloc_16dir_deg=al16,
++                          rms_equiv_3sigma_deg=al4 / 3.0, rms_equiv_2axis_9973_deg=al4 / np.sqrt(-2 * np.log(0.0027))))
+     ta = pd.DataFrame(trows)
+     print(ta.round(3).to_string(index=False))
+     ta.to_csv(out / "v2_timing_allocation.csv", index=False)
+@@ -124,45 +138,76 @@
+     print(wo.round(4).to_string(index=False))
+     wo.to_csv(out / "v2_walkoff_allocation.csv", index=False)
+ 
+-    # loss curve for v3 (served-device loss vs pitch error)
+-    dgrid = np.round(np.arange(0.0, 6.001, 0.02), 3)
+-    curve = pd.DataFrame(dict(pitch_deg=dgrid, loss_20deg_3dB=[mcs[(20, 3)].loss(d) for d in dgrid],
+-                              loss_20deg_10dB=[mcs[(20, 10)].loss(d) for d in dgrid]))
++    # served-device loss vs pitch error, read by v3 (v3 no longer runs its own Monte Carlo)
++    dgrid = np.round(np.concatenate([np.arange(0.0, 6.0, 0.04), np.arange(6.0, 12.001, 0.1)]), 3)
++    lc = {}
++    for key in ((20, 3), (20, 10)):
++        A0 = mcs[key].served(0.0)                                  # same samples, same A0 as the allocation
++        lc[key] = [1 - mcs[key].served(d) / A0 for d in dgrid]
++    curve = pd.DataFrame(dict(pitch_deg=dgrid, loss_20deg_3dB=lc[(20, 3)], loss_20deg_10dB=lc[(20, 10)]))
+     curve.to_csv(out / "v2_served_loss_curve.csv", index=False)
+ 
++    # ---------------------------------------------------------------- (e) which limit binds
++    print("\n(e) Binding constraint, 20 deg nadir beam: walk-off RMS vs hard timing limit read at 3 sigma")
++    t = ta.set_index(["format", "M_dB"])
++    w = wo[wo.case == "sphere"].set_index(["beam_deg", "M_dB", "W_Hz"])
++    brows = []
++    for fmt, M in ((0, 3), (1, 3), (1, 10)):
++        wrms = w.loc[(20, M, 357.14)].alloc_deg
++        thard = t.loc[(fmt, M)].alloc_4dir_deg
++        brows.append(dict(format=fmt, M_dB=M, walkoff_rms_deg=wrms, timing_hard_deg=thard,
++                          timing_rms_3sigma_deg=thard / 3.0, timing_rms_2axis_deg=t.loc[(fmt, M)].rms_equiv_2axis_9973_deg,
++                          binding="timing" if thard / 3.0 < wrms else "walk-off",
++                          rms_requirement_deg=min(wrms, thard / 3.0)))
++    bc = pd.DataFrame(brows)
++    print(bc.round(3).to_string(index=False))
++    bc.to_csv(out / "v2_binding_constraint.csv", index=False)
++
+     # ---------------------------------------------------------------- checks
+     s20 = sp[sp.steer_deg == 20]
+     s40 = sp[sp.steer_deg == 40]
+-    g.check("V2.1", "20 deg steering: smallest spread exceeds the format 1 CP (266.67 us)", round(g.CP_US[1], 2),
++    g.check("V2.1a", "20 deg steering: smallest spread exceeds the format 0 CP (66.67 us)", round(g.CP_US[0], 2),
+             s20.spread_us.min(), kind="min", unit_="us")
+-    g.check("V2.2", "40 deg steering: smallest spread exceeds the format 2 CP (800 us)", 800.0, s40.spread_us.min(),
+-            kind="min", unit_="us")
++    g.check("V2.1b", "20 deg steering, beams >= 20 deg: smallest spread exceeds the format 1 CP (266.67 us)",
++            round(g.CP_US[1], 2), s20[s20.beam_deg >= 20].spread_us.min(), kind="min", unit_="us")
++    g.check("V2.1c", "20 deg steering, 10 deg beam at 3 dB: spread within the format 1 CP (266.67 us)",
++            round(g.CP_US[1], 2), s20[(s20.beam_deg == 10) & (s20.M_dB == 3)].spread_us.iloc[0], kind="max", unit_="us")
++    g.check("V2.2", "40 deg steering: smallest spread exceeds the format 1 CP (266.67 us)", round(g.CP_US[1], 2),
++            s40.spread_us.min(), kind="min", unit_="us")
+     n20 = sp[(sp.steer_deg == 0) & (sp.beam_deg == 20) & (sp.M_dB == 3)].spread_us.iloc[0]
+     g.check("V2.3", "20 deg nadir beam, 3 dB: spread within the format 0 CP (66.67 us)", round(g.CP_US[0], 2), n20,
+             kind="max", unit_="us")
+     g.check("V2.4", "sanity: grid vs optimisation spread, max difference", 1.0, max(xs), kind="max", unit_="us")
+-    t = ta.set_index(["format", "M_dB"])
+-    g.check("V2.5", "timing allocation, format 0, 3 dB, 20 deg beam", 0.66, t.loc[(0, 3)].alloc_4dir_deg, 0.005, unit_="deg")
+-    g.check("V2.6", "timing allocation, format 1, 10 dB, 20 deg beam", 2.61, t.loc[(1, 10)].alloc_4dir_deg, 0.005, unit_="deg")
++    g.check("V2.5", "timing allocation (hard), format 0, 3 dB, 20 deg beam", 0.66, t.loc[(0, 3)].alloc_4dir_deg, 0.005, unit_="deg")
++    g.check("V2.6", "timing allocation (hard), format 1, 10 dB, 20 deg beam", 2.62, t.loc[(1, 10)].alloc_4dir_deg, 0.005, unit_="deg")
+     fin = ta[np.isfinite(ta.alloc_4dir_deg) & np.isfinite(ta.alloc_16dir_deg)]
+     g.check("V2.7", "sanity: 16 vs 4 error directions, largest tightening", 0.02,
+             float((fin.alloc_4dir_deg - fin.alloc_16dir_deg).max()), kind="max", unit_="deg")
+-    w = wo[wo.case == "sphere"].set_index(["beam_deg", "M_dB", "W_Hz"])
+     r3, r10, r10b = w.loc[(20, 3, 357.14)], w.loc[(20, 10, 357.14)], w.loc[(10, 3, 357.14)]
+-    g.check("V2.8", "walk-off allocation, 20 deg beam, 3 dB", 1.43, r3.alloc_deg, 0.005 + 3 * r3.se_deg, unit_="deg")
+-    g.check("V2.9", "walk-off allocation, 20 deg beam, 10 dB", 2.54, r10.alloc_deg, 0.005 + 3 * r10.se_deg, unit_="deg")
++    g.check("V2.8", "walk-off allocation (RMS), 20 deg beam, 3 dB", 1.40, r3.alloc_deg, 0.005 + 3 * r3.se_deg, unit_="deg")
++    g.check("V2.9", "walk-off allocation (RMS), 20 deg beam, 10 dB", 2.48, r10.alloc_deg, 0.005 + 3 * r10.se_deg, unit_="deg")
+     g.check("V2.10", "walk-off allocation, 10 deg beam, 3 dB", 0.71, r10b.alloc_deg, 0.005 + 3 * r10b.se_deg, unit_="deg")
+     g.check("V2.11", "rotating WGS-84 change of the 20 deg beam allocations (largest |change|)", 1.0,
+             float(np.nanmax(np.abs(wo[wo.case != "sphere"].vs_sphere_pct))), kind="max", unit_="%")
+     g.check("V2.12", "sanity: allocation at W = 200 Hz minus W = 357 Hz (abs)", 0.02 + 3 * r3.se_deg,
+             abs(w.loc[(20, 3, 200.0)].alloc_deg - r3.alloc_deg), kind="max", unit_="deg")
+-    g.check("V2.13", "sanity: roll-error loss at the pitch allocation (largest)", 0.2,
++    g.check("V2.13a", "sanity: roll-error loss at the pitch allocation, largest (pitch loses 1 %)", 0.5,
+             float(w.roll_loss_at_alloc_pct.max()), kind="max", unit_="%")
+-    g.check("V2.14", "10 dB, 20 deg beam: walk-off allocation below the format 1 timing allocation",
+-            True, bool(r10.alloc_deg < t.loc[(1, 10)].alloc_4dir_deg), kind="true",
+-            note=f"{r10.alloc_deg:.3f} vs {t.loc[(1, 10)].alloc_4dir_deg:.3f} deg")
+-    g.check("V2.15", "sanity: Eq. (6) vs Monte Carlo allocation, max relative difference", 0.05,
+-            float(np.max(np.abs(w.eq6_deg / w.alloc_deg - 1))), kind="max")
++    g.check("V2.13b", "sanity: roll-error loss at the pitch allocation, smallest (negative = oblique-area gain)", -0.5,
++            float(w.roll_loss_at_alloc_pct.min()), kind="min", unit_="%")
++    b10, b3 = bc.set_index(["format", "M_dB"]).loc[(1, 10)], bc.set_index(["format", "M_dB"]).loc[(1, 3)]
++    g.check("V2.14a", "10 dB, format 1: timing limit / 3 is below the walk-off RMS (timing binds)", True,
++            bool(b10.timing_rms_3sigma_deg < b10.walkoff_rms_deg), kind="true",
++            note=f"timing {b10.timing_hard_deg:.3f} deg hard = {b10.timing_rms_3sigma_deg:.3f} deg RMS vs walk-off {b10.walkoff_rms_deg:.3f} deg RMS")
++    g.check("V2.14b", "3 dB, format 1: walk-off RMS is below timing limit / 3 (walk-off binds)", True,
++            bool(b3.walkoff_rms_deg < b3.timing_rms_3sigma_deg), kind="true",
++            note=f"walk-off {b3.walkoff_rms_deg:.3f} deg RMS vs timing {b3.timing_rms_3sigma_deg:.3f} deg RMS")
++    # within 5 % of the Monte Carlo value once its own 3-SE noise is allowed for (as in V2.8-V2.10);
++    # Eq. (6) is a flat-geometry closed form and overstates the 10 dB allocation by about 5 %
++    excess = np.abs(w.eq6_deg - w.alloc_deg) - 3 * w.se_deg
++    g.check("V2.15", "sanity: Eq. (6) vs Monte Carlo allocation, largest relative gap beyond 3 SE", 0.05,
++            float(np.max(excess / w.alloc_deg)), kind="max",
++            note=f"raw largest gap {100 * float(np.max(np.abs(w.eq6_deg / w.alloc_deg - 1))):.2f} %")
+     g.print_checks(g.CHECKS)
+     pd.DataFrame(g.CHECKS).to_csv(out / "checks_v2.csv", index=False)
+     print(f"v2 done in {time.time() - t0:.0f} s")
+diff -ruN -x results -x __pycache__ -x CHANGES.diff a/v3_position_coast.py gnssfree-nbiot-validation/v3_position_coast.py
+--- a/v3_position_coast.py	2026-12-21 15:51:58.000000000 +0530
++++ b/v3_position_coast.py	2026-12-22 10:40:54.454080779 +0530
+@@ -10,9 +10,14 @@
+   V3.5-6 coast bound, 1 deg sunlit error + 1 deg/h bias, 35 min eclipse: 1.16 deg RMS, 3.47 deg 3-sigma
+   V3.7   sanity: Monte Carlo propagation of the gyro error model matches the closed form (within 3 SE)
+   V3.8   sanity: Monte Carlo 99.73 % quantile within 3 % of 3 x RMS (the error is Gaussian)
+-  V3.9   largest gyro bias for a 20 deg beam at its 3 dB contour: 1.75 deg/h
++  V3.9   largest gyro bias for a 20 deg beam at its 3 dB contour (format 1, walk-off binds): 1.68 deg/h
+   V3.10  a 10 deg beam at its 3 dB contour needs a Sun sensor better than 1 deg
+-  V3.11  allocation read as RMS: Gaussian pitch error with that RMS loses about 1 % of served devices
++  V3.11a allocation read as RMS: Gaussian pitch error with that RMS loses about 1 % of served devices, 3 dB
++  V3.11b same at 10 dB (the loss at a 3-sigma error is logged in the note and in v3_rms_reading.csv)
++  V3.12  at 10 dB on format 1 the binding RMS requirement (timing limit / 3) is below a 1 deg Sun sensor
++
++Inputs from v2 (run v2_timing_walkoff.py first; run_all.py does): v2_walkoff_allocation.csv,
++v2_binding_constraint.csv and v2_served_loss_curve.csv, so v2 and v3 use the same walk-off numbers.
+ 
+ The coast bound is an open-loop, single-axis error budget at eclipse exit:
+     sigma^2 = sigma_sun^2 + (b t)^2 + ARW^2 t + RRW^2 t^3 / 3
+@@ -28,7 +33,7 @@
+ 
+ import numpy as np
+ import pandas as pd
+-from scipy.optimize import brentq
++from scipy.optimize import brentq  # noqa: F401  (kept for users extending the script)
+ 
+ sys.path.insert(0, str(Path(__file__).resolve().parent))   # find gnsslib.py next to this script
+ import gnsslib as g  # noqa: E402
+@@ -42,16 +47,19 @@
+ 
+ 
+ def known_position_tolerance(sc, level):
+-    """Ground distance (m) from the reference, along the strip normal, at which |eps| = level; worst side."""
+-    gu, gv = sc.gradient()
+-    n = np.array([gu, gv]) / np.hypot(gu, gv)
+-    dist = []
+-    for s in (1.0, -1.0):
+-        f = lambda r: abs(sc.eps(np.array([s * r * n[0]]), np.array([s * r * n[1]]))[0]) - level
+-        r = brentq(f, 0.0, 0.05, xtol=1e-12)
+-        _, p = sc.hit(sc.rays(np.array([s * r * n[0]]), np.array([s * r * n[1]])))
+-        dist.append(np.linalg.norm(p[0] - sc.P0))
+-    return min(dist)
++    """Ground distance (m) from the reference, along the strip normal, at which |eps| = level; worst side.
++    Uses the same strip-edge routine as v1's strip width, so the two scripts cannot disagree."""
++    return min(g.strip_edges(sc, level))
++
++
++def read_v2(out):
++    need = ["v2_walkoff_allocation.csv", "v2_binding_constraint.csv", "v2_served_loss_curve.csv"]
++    missing = [f for f in need if not (out / f).exists()]
++    if missing:
++        sys.exit(f"v3 needs {', '.join(missing)} in {out}: run v2_timing_walkoff.py --out {out} first")
++    wo = pd.read_csv(out / need[0])
++    wo = wo[(wo.case == "sphere") & (wo.W_Hz > 300)].set_index(["beam_deg", "M_dB"]).alloc_deg
++    return wo, pd.read_csv(out / need[1]).set_index(["format", "M_dB"]), pd.read_csv(out / need[2])
+ 
+ 
+ def attitude_reference_tolerance(sc, W):
+@@ -73,9 +81,11 @@
+     a = ap.parse_args()
+     out = Path(a.out)
+     out.mkdir(parents=True, exist_ok=True)
+-    n_paths, n_mc = (5000, 1_000_000) if a.quick else (20000, 3_000_000)
++    n_paths = 5000 if a.quick else 20000
+     t0 = time.time()
+     pd.set_option("display.width", 200)
++    alloc, binding, curve = read_v2(out)
++    b_lim = g.max_bias(alloc[(20, 3)], 1.0)          # largest bias, 20 deg beam, 3 dB, 1 deg Sun sensor
+ 
+     # ---------------------------------------------------------------- (a) known-position tolerance
+     print("(a) Known-position tolerance: largest position error along the strip normal (km)")
+@@ -110,7 +120,7 @@
+     # ---------------------------------------------------------------- (c) coast bound vs Monte Carlo
+     print(f"\n(c) Eclipse coast bound (35 min), closed form vs Monte Carlo ({n_paths:,} paths, 1 s steps)")
+     cases = [("1 deg Sun, 1 deg/h bias", 1.0, 1.0, 0.0, 0.0),
+-             ("1 deg Sun, 1.73 deg/h bias", 1.0, 1.7317, 0.0, 0.0),
++             (f"1 deg Sun, {b_lim:.3f} deg/h bias (limit for the 20 deg beam at 3 dB)", 1.0, b_lim, 0.0, 0.0),
+              ("1 deg Sun, 1 deg/h bias, ARW 0.3 deg/rt-h, RRW 1 deg/h/rt-h", 1.0, 1.0, 0.3, 1.0),
+              ("1 deg Sun, 1 deg/h bias, ARW 1 deg/rt-h, RRW 3 deg/h/rt-h", 1.0, 1.0, 1.0, 3.0)]
+     rows = []
+@@ -127,15 +137,15 @@
+     cb.to_csv(out / "v3_coast_bound.csv", index=False)
+ 
+     # ---------------------------------------------------------------- (d) gyro and Sun-sensor limits
+-    print(f"\n(d) Walk-off allocations (Monte Carlo, {n_mc:,} samples) -> largest gyro bias with a 1 deg Sun sensor")
+-    sph = g.Scene("sphere")
+-    rows, mcs = [], {}
++    print("\n(d) Largest gyro bias with a 1 deg Sun sensor (allocations read from v2; format 1 requirement = "
++          "min(walk-off RMS, timing limit / 3))")
++    rows = []
+     for beam, M in ((10, 3), (10, 10), (20, 3), (20, 10)):
+-        mc = g.WalkoffMC(sph, beam, M, n=n_mc, seed=200 + beam + M)
+-        al = mc.allocation()
+-        mcs[(beam, M)] = (mc, al)
+-        rows.append(dict(beam_deg=beam, M_dB=M, allocation_deg=al, max_bias_deg_h=g.max_bias(al, 1.0),
+-                         sun_sensor_needed_with_1deg_h_bias=np.sqrt(max(al ** 2 - (1.0 * 35 / 60) ** 2, 0.0))))
++        al = alloc[(beam, M)]
++        req = min(al, binding.loc[(1, M)].timing_rms_3sigma_deg) if beam == 20 else al
++        rows.append(dict(beam_deg=beam, M_dB=M, walkoff_rms_deg=al, max_bias_walkoff_deg_h=g.max_bias(al, 1.0),
++                         fmt1_rms_requirement_deg=req, max_bias_fmt1_deg_h=g.max_bias(req, 1.0),
++                         sun_sensor_needed_with_1deg_h_bias=np.sqrt(max(req ** 2 - (1.0 * 35 / 60) ** 2, 0.0))))
+     gy = pd.DataFrame(rows)
+     print(gy.round(3).to_string(index=False))
+     gy.to_csv(out / "v3_gyro_limits.csv", index=False)
+@@ -144,11 +154,14 @@
+     print("\n(e) Expected served-device loss when the pitch error is Gaussian with RMS = allocation")
+     xh, wh = np.polynomial.hermite_e.hermegauss(40)          # probabilists' Gauss-Hermite
+     rows = []
+-    for key in ((20, 3), (20, 10)):
+-        mc, al = mcs[key]
+-        EL = sum(w * mc.loss(abs(al * x)) for x, w in zip(xh, wh)) / np.sqrt(2 * np.pi)
++    for key, col in (((20, 3), "loss_20deg_3dB"), ((20, 10), "loss_20deg_10dB")):
++        al = alloc[key]
++        L = lambda d: np.interp(np.abs(d), curve.pitch_deg, curve[col])   # v2's loss curve, 0-12 deg
++        if 3 * al > curve.pitch_deg.max():
++            sys.exit("v2 loss curve too short for a 3-sigma error")
++        EL = sum(w * L(al * x) for x, w in zip(xh, wh)) / np.sqrt(2 * np.pi)
+         rows.append(dict(beam_deg=key[0], M_dB=key[1], rms_deg=al, expected_loss_pct=100 * EL,
+-                         loss_at_3sigma_pct=100 * mc.loss(3 * al)))
++                         loss_at_1sigma_pct=100 * L(al), loss_at_3sigma_pct=100 * L(3 * al)))
+     el = pd.DataFrame(rows)
+     print(el.round(3).to_string(index=False))
+     el.to_csv(out / "v3_rms_reading.csv", index=False)
+@@ -170,13 +183,19 @@
+     g.check("V3.8", "sanity: MC 99.73 % quantile vs 3 x RMS, largest relative difference", 0.03,
+             float(np.max(np.abs(cb.mc_q99_73_deg / (3 * cb.mc_rms_deg) - 1))), kind="max")
+     gyi = gy.set_index(["beam_deg", "M_dB"])
+-    g.check("V3.9", "largest gyro bias, 20 deg beam at 3 dB, 1 deg Sun sensor", 1.75, gyi.loc[(20, 3)].max_bias_deg_h,
++    g.check("V3.9", "largest gyro bias, 20 deg beam at 3 dB, 1 deg Sun sensor", 1.68, gyi.loc[(20, 3)].max_bias_fmt1_deg_h,
+             0.02, unit_="deg/h")
+     g.check("V3.10", "10 deg beam at 3 dB: allocation below the 1 deg Sun-sensor error", True,
+-            bool(gyi.loc[(10, 3)].allocation_deg < 1.0), kind="true",
+-            note=f"allocation {gyi.loc[(10, 3)].allocation_deg:.3f} deg")
+-    g.check("V3.11", "RMS reading: expected loss with Gaussian pitch error (20 deg beam, 3 dB)", 1.0,
+-            float(el.expected_loss_pct.iloc[0]), 0.2, unit_="%")
++            bool(gyi.loc[(10, 3)].walkoff_rms_deg < 1.0), kind="true",
++            note=f"allocation {gyi.loc[(10, 3)].walkoff_rms_deg:.3f} deg")
++    e = el.set_index("M_dB")
++    for cid, M in (("V3.11a", 3), ("V3.11b", 10)):
++        g.check(cid, f"RMS reading: expected loss with Gaussian pitch error (20 deg beam, {M} dB)", 1.0,
++                float(e.loc[M].expected_loss_pct), 0.2, unit_="%",
++                note=f"loss at 1 sigma {e.loc[M].loss_at_1sigma_pct:.2f} %, at 3 sigma {e.loc[M].loss_at_3sigma_pct:.2f} %")
++    g.check("V3.12", "10 dB, format 1: binding RMS requirement below the 1 deg Sun-sensor error", True,
++            bool(gyi.loc[(20, 10)].fmt1_rms_requirement_deg < 1.0), kind="true",
++            note=f"requirement {gyi.loc[(20, 10)].fmt1_rms_requirement_deg:.3f} deg RMS (timing limit / 3)")
+     g.print_checks(g.CHECKS)
+     pd.DataFrame(g.CHECKS).to_csv(out / "checks_v3.csv", index=False)
+     print(f"v3 done in {time.time() - t0:.0f} s")
